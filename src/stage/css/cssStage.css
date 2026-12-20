@@ -1,0 +1,116 @@
+.css-stage {
+  --moon: #7fb2ff;
+  --fire: #ff9d4a;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  perspective: 120vmin;
+  background: radial-gradient(ellipse 90% 40% at 50% 62%, #141a2a, transparent 70%);
+}
+
+.css-stage > * {
+  grid-area: 1 / 1;
+}
+
+.css-stage .coin {
+  position: relative;
+  width: 34vmin;
+  aspect-ratio: 1;
+  transform-style: preserve-3d;
+}
+
+.css-stage b {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1vmin solid #a9abb5;
+  background: conic-gradient(
+    from 20deg,
+    #3b3d46,
+    #a5a8b3,
+    #4b4d57,
+    #c8cad4,
+    #3b3d46,
+    #9699a5,
+    #3b3d46
+  );
+  backface-visibility: hidden;
+}
+
+.css-stage b.zero {
+  transform: rotateX(180deg);
+}
+
+.css-stage b::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  transition: opacity 0.4s;
+}
+
+.css-stage b.zero::after {
+  width: 44%;
+  height: 44%;
+  border: 1.5vmin solid var(--moon);
+  border-radius: 50%;
+  filter: drop-shadow(0 0 1.5vmin var(--moon));
+}
+
+.css-stage b.one::after {
+  width: 1.6vmin;
+  height: 44%;
+  border-radius: 1vmin;
+  background: var(--fire);
+  box-shadow: 0 0 2.5vmin var(--fire);
+}
+
+.css-stage .figure {
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    opacity 0.5s,
+    transform 1.2s cubic-bezier(0.1, 0.8, 0.2, 1);
+}
+
+.css-stage .figure.ring {
+  width: 72vmin;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border: 2px solid var(--moon);
+  border-radius: 50%;
+  box-shadow:
+    0 0 6vmin var(--moon),
+    inset 0 0 6vmin var(--moon);
+}
+
+.css-stage .figure.line {
+  width: 2px;
+  height: 120vh;
+  background: var(--fire);
+  box-shadow: 0 0 6vmin 1vmin var(--fire);
+}
+
+.css-stage[data-bit="0"] .ring,
+.css-stage[data-bit="1"] .line {
+  opacity: 0.8;
+  transform: none;
+}
+
+.css-stage[data-beat="rest"] b::after {
+  animation: breathe 3.2s ease-in-out infinite;
+}
+
+.css-stage[data-beat="gather"] b::after,
+.css-stage[data-beat="hover"] b::after {
+  animation: breathe 0.5s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
