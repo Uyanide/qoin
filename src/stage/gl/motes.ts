@@ -22,6 +22,7 @@ export class Motes {
   readonly streak: IUniform<number> = { value: 0 };
   readonly coinY: IUniform<number> = { value: 2 };
   readonly centerY: IUniform<number> = { value: 2 };
+  /** 揭晓的进度，匀速 0 → 1；缓动在着色器里逐粒子完成 */
   readonly form: IUniform<number> = { value: 0 };
   readonly bit: IUniform<number> = { value: 0 };
   readonly burst: IUniform<number> = { value: 99 };
@@ -100,28 +101,40 @@ export class Motes {
           p.xz += normalize(p.xz + 1e-4) * wave * 0.7;
           alpha += wave * 1.2;
 
-          // 揭晓：七成的微尘站成图形
+          // 揭晓：七成的微尘就地隐去，再从图形两侧不远处凝结出来，缓缓靠拢。
+          // 不让它们横穿整个画面：路途越远速度越快，看上去就越像被吸过去的
           float chosen = step(s2.w, 0.7);
-          float settle = chosen * smoothstep(s2.z * 0.5, s2.z * 0.5 + 0.5, uForm);
-          float scatter = (s.x - 0.5) * (s.x - 0.5) * (s.x - 0.5) * 2.6;
+          float k = clamp((uForm - s2.z * 0.35) / 0.65, 0.0, 1.0);
+          float reborn = chosen * step(0.2, k);
+          float q = clamp((k - 0.2) / 0.8, 0.0, 1.0);
+          float away = pow(1.0 - q, 3.0);
+
+          // 离图形的有向距离：两侧各半，且始终留在自己那一侧
+          float flank = cos(ang) < 0.0 ? -1.0 : 1.0;
+          float u = fract(s2.y * 7.31);
+          float offset = flank * (0.325 * u * u * u + away * (0.35 + 0.9 * s2.x));
           float rise = fract(s.z + uTime * (0.03 + 0.05 * s2.x));
-          float a0 = s.y * TAU + uTime * 0.05 * (0.5 + s2.x);
-          vec3 ringPos = vec3(cos(a0), 0.0, sin(a0)) * (${FIGURE_RADIUS.toFixed(2)} + scatter);
-          vec3 linePos = vec3(scatter, 0.0, (s.y - 0.5) * 22.0 + sin(uTime * 0.2 + s2.x * TAU) * 0.3);
+          // 〇 的角度另取，否则左半边全在圈内、右半边全在圈外
+          float a0 = fract(s.y * 2.0) * TAU + uTime * 0.05 * (0.5 + s2.x) - away * 0.25;
+          vec3 ringPos = vec3(cos(a0), 0.0, sin(a0)) * (${FIGURE_RADIUS.toFixed(2)} + offset);
+          // 一：沿用漂浮时的纵深，左右、上下都对称；同时由硬币向两端舒展
+          vec3 linePos = vec3(offset, 0.0, sin(ang) * rad * (1.0 - 0.12 * away));
           vec3 figure = mix(ringPos, linePos, uBit);
           figure.y = 0.03 + rise * 0.9;
-          p = mix(p, figure, settle);
-          alpha = mix(alpha, (1.0 - rise) * smoothstep(0.0, 0.1, rise) * twinkle * 1.6, settle);
-          tint = mix(tint, mix(uMoon, uFire, uBit) * 2.2, settle);
+          p = mix(p, figure, reborn);
+          alpha *= 1.0 - chosen * smoothstep(0.0, 0.2, k);
+          alpha = mix(alpha, (1.0 - rise) * smoothstep(0.0, 0.1, rise) * twinkle * 1.6
+                * smoothstep(0.0, 0.6, q), reborn);
+          tint = mix(tint, mix(uMoon, uFire, uBit) * 2.2, reborn);
 
-          alpha *= smoothstep(0.0, 0.25, p.y + 0.2 * settle); // 不穿过水面
+          alpha *= smoothstep(0.0, 0.25, p.y + 0.2 * reborn); // 不穿过水面
 
           vec4 view = viewMatrix * vec4(p, 1.0);
           // 沿世界竖直方向拉伸的光丝
           vec3 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
           vec2 axis = up.xy / max(length(up.xy), 1e-3);
           vec2 side = vec2(axis.y, -axis.x);
-          float stretch = abs(uStreak) * (1.0 - settle) * length(up.xy);
+          float stretch = abs(uStreak) * (1.0 - reborn) * length(up.xy);
           float w = size * (1.0 + 0.4 * join);
           view.xy += side * position.x * w * 2.0 + axis * position.y * (w * 2.0 + stretch);
           // 拉长后亮度摊薄，但不完全守恒，留一点速度感

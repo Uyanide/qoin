@@ -108,31 +108,71 @@ export async function awaitRound(round: number, options: AwaitOptions): Promise<
   }
 }
 
-/** 面向仪式的信标：记住时钟偏差，按需给出下一个尚未诞生的随机数。 */
-export class Beacon {
-  #skew = 0;
+/** 对时超过这么久就视为网络不佳。比硬币升空的时间短，所以放弃时不会多悬一刻。 */
+const PROBE_MS = 1500;
+/** 诞生之后最多再等这么久。实测中继通常在 0.7 秒内送达。 */
+const GRACE_MS = 1200;
 
-  /** 对时，顺便预热连接。失败无妨。 */
+/**
+ * 面向仪式的信标：记住时钟偏差，按需给出下一个尚未诞生的随机数。
+ *
+ * navigator.onLine 只知道有没有网卡，所以以最近一次对时的成败判断网络是否可用。
+ */
+export class Beacon {
+  readonly #fetch: Fetch;
+  #skew = 0;
+  #contact: Promise<boolean> | null = null;
+
+  constructor(request: Fetch = (url, init) => fetch(url, init)) {
+    this.#fetch = request;
+  }
+
+  /** 对时，顺便预热连接、探明网络。失败无妨。 */
   async calibrate(): Promise<void> {
+    this.#contact = this.#probe();
+    await this.#contact;
+  }
+
+  async #probe(): Promise<boolean> {
+    const control = new AbortController();
+    const timer = setTimeout(() => control.abort(), PROBE_MS);
     try {
-      const response = await Promise.any(
+      const observed = await Promise.any(
         RELAYS.map(async (relay) => {
-          const r = await fetch(pulseUrl(relay, "latest"), { signal: AbortSignal.timeout(4000) });
+          const r = await this.#fetch(pulseUrl(relay, "latest"), { signal: control.signal });
           if (!r.ok) throw new Error(String(r.status));
-          return r;
+          return parsePulse(await r.json()).round;
         }),
       );
-      this.#skew = clockSkew(Date.now(), parsePulse(await response.json()).round);
+      this.#skew = clockSkew(Date.now(), observed);
+      return true;
     } catch {
-      // 离线：cast 会自行退回本地熵
+      return false; // cast 会自行退回本地熵
+    } finally {
+      clearTimeout(timer);
+      control.abort();
     }
   }
 
-  next(signal: AbortSignal): Promise<Uint8Array> {
-    if (navigator.onLine === false) return Promise.reject(new Error("offline"));
-    const now = Date.now();
-    const round = unbornRound(now, this.#skew);
-    const dueInMs = birthOf(round + this.#skew) - now;
-    return awaitRound(round, { signal, dueInMs });
+  async next(signal: AbortSignal): Promise<Uint8Array> {
+    if (navigator.onLine === false) throw new Error("offline");
+    // 轮次以松手的时刻为准，等对时花掉的时间不会把它推后
+    const released = Date.now();
+    this.#contact ??= this.#probe();
+    if (!(await this.#contact)) throw new Error("unreachable");
+
+    const round = unbornRound(released, this.#skew);
+    const dueInMs = Math.max(0, birthOf(round + this.#skew) - Date.now());
+    const patience = new AbortController();
+    const abort = () => patience.abort(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(() => patience.abort(new Error("late")), dueInMs + GRACE_MS);
+    try {
+      return await awaitRound(round, { signal: patience.signal, dueInMs, fetch: this.#fetch });
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+    }
   }
 }

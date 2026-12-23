@@ -9,6 +9,7 @@ import {
   Mesh,
   MeshPhysicalMaterial,
   RepeatWrapping,
+  ShaderChunk,
   Shape,
   Vector2,
 } from "three";
@@ -20,6 +21,9 @@ const SEGMENTS = 192;
 
 /**
  * 币面的扭索纹（钞票与怀表上的那种机刻花纹）。运行时画出来，不下载任何图片。
+ *
+ * 硬币在屏幕上的半径通常只有一两百像素，线距必须留到数个像素宽，
+ * 否则细线会与像素网格、也会彼此干涉出摩尔纹。
  */
 function guilloche(size: number): CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -29,26 +33,45 @@ function guilloche(size: number): CanvasTexture {
   ctx.fillStyle = "#808080";
   ctx.fillRect(0, 0, size, size);
   ctx.translate(size / 2, size / 2);
-  ctx.lineWidth = size / 900;
+  ctx.lineJoin = "round";
   const unit = size / 2;
-  const rosette = (radius: number, amp: number, petals: number, turn: number, shade: string) => {
-    ctx.strokeStyle = shade;
+  const rosette = (radius: number, amp: number, petals: number, turn: number, depth: number) => {
     ctx.beginPath();
-    for (let i = 0; i <= 720; i++) {
-      const a = (i / 720) * Math.PI * 2;
-      const r = unit * (radius + amp * Math.cos(petals * (a + turn)));
+    for (let i = 0; i < 1440; i++) {
+      const a = (i / 1440) * Math.PI * 2;
+      const r = unit * (radius + amp * Math.cos(petals * a + turn));
       ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
     }
-    ctx.stroke();
+    ctx.closePath();
+    // 由宽到窄叠几笔，刻痕的边缘是缓坡而不是断崖
+    for (const width of [0.018, 0.013, 0.008]) {
+      ctx.lineWidth = width * unit;
+      ctx.strokeStyle = `rgba(0,0,0,${depth})`;
+      ctx.stroke();
+    }
   };
-  for (let i = 0; i < 30; i++) {
-    const turn = (i / 30) * ((Math.PI * 2) / 24);
-    rosette(0.73, 0.085, 24, turn, "rgba(0,0,0,0.75)");
+  const strands = 3;
+  for (let i = 0; i < strands; i++) {
+    rosette(0.73, 0.075, 16, (i / strands) * Math.PI * 2, 0.2);
   }
-  for (let i = 0; i < 22; i++) rosette(0.36 + i * 0.0125, 0.006, 36, i * 0.06, "rgba(0,0,0,0.5)");
+  for (const radius of [0.52, 0.56, 0.6]) rosette(radius, 0, 1, 0, 0.22);
   const texture = new CanvasTexture(canvas);
   texture.anisotropy = 8;
   return texture;
+}
+
+/** 凹凸在屏幕上细到采样不足时逐渐抹平：远看、侧看都不会闪烁。 */
+function fadeFineBumps(material: MeshPhysicalMaterial): void {
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <normal_fragment_maps>",
+      ShaderChunk.normal_fragment_maps.replace(
+        "dHdxy_fwd()",
+        `dHdxy_fwd() * (1.0 - smoothstep(0.004, 0.012,
+          max(length(dFdx(vBumpMapUv)), length(dFdy(vBumpMapUv)))))`,
+      ),
+    );
+  };
 }
 
 /** 用平面坐标重写 UV，让花纹正投影在币面上。 */
@@ -152,6 +175,7 @@ export class Coin {
       clearcoat: 0.35,
       clearcoatRoughness: 0.3,
     });
+    fadeFineBumps(faceMaterial);
     const edgeMaterial = new MeshPhysicalMaterial({
       ...metal,
       side: DoubleSide,

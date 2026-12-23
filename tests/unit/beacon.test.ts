@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   awaitRound,
+  Beacon,
   birthOf,
   clockSkew,
   QUICKNET,
@@ -77,5 +78,67 @@ describe("awaitRound", () => {
       });
       await expect(p).rejects.toBeDefined();
     }
+  });
+});
+
+describe("Beacon 的耐心", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** 松手后多久放弃；一直不放弃则为 Infinity。 */
+  async function givesUpAfter(beacon: Beacon): Promise<number> {
+    const start = Date.now();
+    let end = Number.POSITIVE_INFINITY;
+    beacon.next(new AbortController().signal).catch(() => {
+      end = Date.now() - start;
+    });
+    await vi.advanceTimersByTimeAsync(20_000);
+    return end;
+  }
+  const hang = (_: string, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  const latest = () => ok(roundAt(Date.now()));
+
+  it("断网（而系统自称在线）时立刻放弃", async () => {
+    vi.useFakeTimers({ now: t(1000) });
+    const beacon = new Beacon(() => Promise.reject(new TypeError("down")));
+    void beacon.calibrate();
+    expect(await givesUpAfter(beacon)).toBeLessThan(50);
+  });
+
+  it("网络挂起时，在硬币升到顶之前就放弃", async () => {
+    vi.useFakeTimers({ now: t(1000) });
+    const beacon = new Beacon(hang);
+    void beacon.calibrate();
+    expect(await givesUpAfter(beacon)).toBeLessThanOrEqual(1500);
+  });
+
+  it("对时之后才断网：诞生后只多等片刻", async () => {
+    vi.useFakeTimers({ now: t(1000) });
+    const beacon = new Beacon((url, init) =>
+      url.endsWith("latest") ? Promise.resolve(latest()) : hang(url, init),
+    );
+    await beacon.calibrate();
+    const due = t(unbornRound(Date.now(), 0)) - Date.now();
+    const waited = await givesUpAfter(beacon);
+    expect(waited).toBeGreaterThan(due);
+    expect(waited).toBeLessThanOrEqual(due + 1300);
+  });
+
+  it("松手时对时还没回来：等它，并用上校正后的轮次", async () => {
+    vi.useFakeTimers({ now: t(1200) });
+    const asked: string[] = [];
+    const beacon = new Beacon(async (url) => {
+      asked.push(url);
+      if (!url.endsWith("latest")) return ok(Number(url.split("/").at(-1)));
+      await new Promise((r) => setTimeout(r, 300));
+      return ok(1000);
+    });
+    void beacon.calibrate();
+    const pulse = beacon.next(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await pulse).toHaveLength(32);
+    expect(asked.at(-1)).toMatch(/\/1001$/);
   });
 });

@@ -42,6 +42,8 @@ const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
 const HOVER = 1.42;
 const FOV = 32;
+/** 微尘从隐去到全部站定的秒数。 */
+const CONDENSE = 2.2;
 const TWILIGHT = new Color(0.34, 0.42, 0.62);
 
 interface Shot {
@@ -96,6 +98,7 @@ export class GlStage implements Stage {
   // 氛围
   #charge = 0;
   #figure = 0;
+  #condense = 0;
   #ring = 1;
   #bar = 1;
   #burst = 99;
@@ -480,6 +483,11 @@ export class GlStage implements Stage {
       ? Math.max(this.#figure, figure * Math.min(1, this.#figure + dt * 1.1))
       : approach(this.#figure, 0, 5, dt);
 
+    // 光先到，微尘随后才慢慢落定
+    this.#condense = decided
+      ? Math.min(1, this.#condense + (this.#figure > 0.2 ? dt / CONDENSE : 0))
+      : approach(this.#condense, 0, 5, dt);
+
     // 图形浮现后光斑退去，把黑暗还给它
     const near =
       (1 - 0.8 * this.#figure) * Math.exp(-Math.max(0, this.#height - 0.1) * 0.35) * 0.035;
@@ -493,7 +501,7 @@ export class GlStage implements Stage {
     motes.flow.value += dt * (0.35 + 1.5 * motes.gather.value);
     motes.coinY.value = this.#height;
     motes.centerY.value = this.#shot.y;
-    motes.form.value = this.#figure;
+    motes.form.value = this.#condense;
     motes.bit.value = this.#bit;
     motes.burst.value = this.#burst;
 

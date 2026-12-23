@@ -27,11 +27,11 @@ export function distill(sources: readonly Uint8Array[]): Bit {
 export interface CastOptions {
   tremor: Uint8Array;
   beacon: (signal: AbortSignal) => Promise<Uint8Array>;
-  /** 最多愿意让硬币悬多久。 */
+  /** 最多愿意让硬币悬多久。信标自己通常更早放弃，这是最后的保险。 */
   patienceMs?: number;
 }
 
-export async function castFate({ tremor, beacon, patienceMs = 7000 }: CastOptions): Promise<Fate> {
+export async function castFate({ tremor, beacon, patienceMs = 5500 }: CastOptions): Promise<Fate> {
   // 先封存本地熵，再去等信标：两边都无法根据对方调整自己
   const local = crypto.getRandomValues(new Uint8Array(32));
   const pulse = await witness(beacon, patienceMs);
